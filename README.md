@@ -82,6 +82,8 @@ Chargebee is MSPbots' own subscription billing/revenue platform. An agent should
 - "What subscription plan is this customer on, is it active?" → `chargebee_list_subscriptions` (filter by `customer_id`) or `chargebee_retrieve_subscription`
 - "Cancel this customer's subscription" → `chargebee_cancel_subscription`
 - "Pull this customer's recent invoices / did this transaction go through?" → `chargebee_list_invoices` (what was billed) / `chargebee_list_transactions` (whether payment settled)
+- "Which ACH bank accounts are still pending verification?" → `chargebee_list_payment_sources` (filter `type[is]=direct_debit`, `status[is]=pending_verification`)
+- "What changed on billing since yesterday?" → `chargebee_list_events` (filter `occurred_at[after]`, `event_type[in]`)
 
 ## Scope
 
@@ -177,7 +179,7 @@ uv run chargebee-mcp
 # Each request must include: X-Chargebee-Site and X-Chargebee-Api-Key headers
 ```
 
-## Available Tools (10)
+## Available Tools (12)
 
 ### Company (Customer) — 4
 
@@ -208,6 +210,13 @@ uv run chargebee-mcp
 |---|---|---|
 | `chargebee_list_invoices` | List invoices | `limit`, `offset`, `include_deleted`, `filters` |
 | `chargebee_list_transactions` | List payment/refund transactions | `limit`, `offset`, `include_deleted`, `filters` |
+
+### Payment Sources / Events — 2
+
+| Tool | Description | Parameters |
+|---|---|---|
+| `chargebee_list_payment_sources` | List payment sources (cards, ACH / bank accounts) and their status, e.g. ACH pending verification | `limit`, `offset`, `include_deleted`, `filters` |
+| `chargebee_list_events` | List account events (what changed and when), e.g. payment source added / updated, payment failed | `limit`, `offset`, `filters` |
 
 ### Filter parameters
 

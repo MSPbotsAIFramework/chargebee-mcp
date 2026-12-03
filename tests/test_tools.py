@@ -24,6 +24,8 @@ EXPECTED_REQUIRED = {
     "chargebee_cancel_subscription": {"subscription_id"},
     "chargebee_list_invoices": set(),
     "chargebee_list_transactions": set(),
+    "chargebee_list_payment_sources": set(),
+    "chargebee_list_events": set(),
 }
 
 READ_ONLY_TOOLS = {
@@ -34,6 +36,8 @@ READ_ONLY_TOOLS = {
     "chargebee_retrieve_subscription",
     "chargebee_list_invoices",
     "chargebee_list_transactions",
+    "chargebee_list_payment_sources",
+    "chargebee_list_events",
 }
 IDEMPOTENT_TOOLS = {"chargebee_update_customer"}
 DESTRUCTIVE_TOOLS = {"chargebee_cancel_subscription"}

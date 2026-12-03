@@ -111,7 +111,10 @@ def create_mcp_server(settings: Settings) -> FastMCP:
             "Typical flow: chargebee_list_customers or chargebee_retrieve_customer to "
             "find an account, then chargebee_list_subscriptions(customer_id=...) for "
             "its plans, then chargebee_list_invoices/chargebee_list_transactions for "
-            "billing history. 7 of 10 tools are read-only queries."
+            "billing history. To check payment methods (e.g. ACH bank accounts "
+            "pending verification, expired cards) use chargebee_list_payment_sources; "
+            "for what changed and when use chargebee_list_events with "
+            "occurred_at/event_type filters. 9 of 12 tools are read-only queries."
         ),
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         stateless_http=True,
@@ -143,10 +146,11 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         return mcp
 
     # Register all tool modules here.
-    from .tools import customers, reports, subscriptions
+    from .tools import customers, payments, reports, subscriptions
 
     customers.register(mcp, client_factory)
     subscriptions.register(mcp, client_factory)
     reports.register(mcp, client_factory)
+    payments.register(mcp, client_factory)
 
     return mcp
