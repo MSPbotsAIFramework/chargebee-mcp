@@ -77,7 +77,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], ChargebeeClient | None])
         except ChargebeeError as e:
             return e.to_envelope()
 
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def chargebee_create_customer(
         first_name: Annotated[str | None, Field(description="Customer's first name.")] = None,
         last_name: Annotated[str | None, Field(description="Customer's last name.")] = None,
@@ -155,7 +155,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], ChargebeeClient | None])
         except ChargebeeError as e:
             return e.to_envelope()
 
-    @mcp.tool(annotations=ToolAnnotations(idempotentHint=True))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
     async def chargebee_update_customer(
         customer_id: Annotated[
             str, Field(description="The customer's unique ID." + CUSTOMER_ID_NOTE)

@@ -108,7 +108,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], ChargebeeClient | None])
         except ChargebeeError as e:
             return e.to_envelope()
 
-    @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
     async def chargebee_cancel_subscription(
         subscription_id: Annotated[str, Field(description="The subscription's unique ID.")],
         confirm: Annotated[
