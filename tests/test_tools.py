@@ -14,6 +14,9 @@ from chargebee_mcp.config import Settings
 from chargebee_mcp.server import create_mcp_server
 
 EXPECTED_REQUIRED = {
+    "chargebee_get_customer_hierarchy": {"customer_id", "hierarchy_operation_type"},
+    "chargebee_list_credit_notes": set(),
+    "chargebee_retrieve_subscription_with_scheduled_changes": {"subscription_id"},
     "chargebee_retrieve_variant": {"id"},
     "chargebee_retrieve_product": {"id"},
     "chargebee_retrieve_dispute": {"id"},
@@ -43,6 +46,9 @@ EXPECTED_REQUIRED = {
 }
 
 READ_ONLY_TOOLS = {
+    "chargebee_get_customer_hierarchy",
+    "chargebee_list_credit_notes",
+    "chargebee_retrieve_subscription_with_scheduled_changes",
     "chargebee_retrieve_variant",
     "chargebee_retrieve_product",
     "chargebee_retrieve_dispute",
