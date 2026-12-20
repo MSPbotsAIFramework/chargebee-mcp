@@ -14,6 +14,20 @@ from chargebee_mcp.config import Settings
 from chargebee_mcp.server import create_mcp_server
 
 EXPECTED_REQUIRED = {
+    "chargebee_retrieve_variant": {"id"},
+    "chargebee_retrieve_product": {"id"},
+    "chargebee_retrieve_dispute": {"id"},
+    "chargebee_retrieve_credit_note": {"id"},
+    "chargebee_retrieve_feature": {"id"},
+    "chargebee_retrieve_item_price": {"id"},
+    "chargebee_retrieve_item_family": {"id"},
+    "chargebee_retrieve_item": {"id"},
+    "chargebee_retrieve_coupon": {"id"},
+    "chargebee_retrieve_quote": {"id"},
+    "chargebee_retrieve_order": {"id"},
+    "chargebee_retrieve_event": {"id"},
+    "chargebee_retrieve_transaction": {"id"},
+    "chargebee_retrieve_invoice": {"id"},
     "chargebee_list_customers": set(),
     "chargebee_create_customer": set(),
     "chargebee_retrieve_customer": {"customer_id"},
@@ -29,6 +43,20 @@ EXPECTED_REQUIRED = {
 }
 
 READ_ONLY_TOOLS = {
+    "chargebee_retrieve_variant",
+    "chargebee_retrieve_product",
+    "chargebee_retrieve_dispute",
+    "chargebee_retrieve_credit_note",
+    "chargebee_retrieve_feature",
+    "chargebee_retrieve_item_price",
+    "chargebee_retrieve_item_family",
+    "chargebee_retrieve_item",
+    "chargebee_retrieve_coupon",
+    "chargebee_retrieve_quote",
+    "chargebee_retrieve_order",
+    "chargebee_retrieve_event",
+    "chargebee_retrieve_transaction",
+    "chargebee_retrieve_invoice",
     "chargebee_list_customers",
     "chargebee_retrieve_customer",
     "chargebee_list_customer_contacts",

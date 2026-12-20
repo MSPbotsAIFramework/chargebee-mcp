@@ -146,11 +146,12 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         return mcp
 
     # Register all tool modules here.
-    from .tools import customers, payments, reports, subscriptions
+    from .tools import customers, payments, reports, subscriptions, details
 
     customers.register(mcp, client_factory)
     subscriptions.register(mcp, client_factory)
     reports.register(mcp, client_factory)
     payments.register(mcp, client_factory)
+    details.register(mcp, client_factory)
 
     return mcp
