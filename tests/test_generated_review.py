@@ -482,3 +482,15 @@ async def test_cut_reply_names_the_real_paging_parameters():
     req = {p["py"]: ({"is": "x"} if p["type"] == "object" else "x") for p in BY[name]["params"] if p["req"]}
     out = await call(m, name, req)
     assert "no paging parameter" not in out and "offset=50" in out
+
+
+@pytest.mark.asyncio
+async def test_non_json_200_on_a_write_is_unknown_but_a_read_still_works():
+    m = app()
+    REPLY["fn"] = lambda req: httpx.Response(200, text="<html>gateway</html>", headers={"content-type": "text/html"})
+    out = json.loads(await call(m, "chargebee_update_a_customer", {"customer_id": "c1", "first_name": "A"}))
+    assert out["error"]["retryable"] is False and "may have been executed" in out["error"]["message"]
+    with pytest.raises(Exception) as ei:
+        await factory().post("/customers/c1", {"first_name": "A"})
+    assert ei.value.to_envelope() and json.loads(ei.value.to_envelope())["error"]["retryable"] is False
+    assert await factory().get("/customers/c1") == {"raw_response": "<html>gateway</html>"}

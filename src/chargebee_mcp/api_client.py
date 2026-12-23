@@ -209,7 +209,11 @@ class ChargebeeClient:
         if resp.status_code != 204 and not resp.content.strip():
             raise ChargebeeWriteError(resp.status_code, "Chargebee answered without any content. " + _UNCLEAR,
                                       "upstream_error", False)
-        return self._parse_body(resp)
+        body = self._parse_body(resp)
+        if isinstance(body, dict) and set(body) == {"raw_response"}:
+            raise ChargebeeWriteError(resp.status_code, "Chargebee answered with something that is not JSON. " + _UNCLEAR,
+                                      "upstream_error", False)
+        return body
 
     async def _request(
         self,
