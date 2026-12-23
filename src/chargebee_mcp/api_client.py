@@ -140,9 +140,18 @@ class ChargebeeClient:
     """
 
     def __init__(self, site: str, api_key: str):
+        self._site = site
         self._base_url = DEFAULT_BASE_URL_TEMPLATE.format(site=site)
         basic = base64.b64encode(f"{api_key}:".encode()).decode()
         self._headers = {"Authorization": f"Basic {basic}"}
+
+    def _base_for(self, host: str | None) -> str:
+        """Base URL of the host the spec names for an operation: {site}.<host>.chargebee.com (ingest, file-ingest, grow)."""
+        if not host:
+            return self._base_url
+        if not host.replace("-", "").isalnum():
+            raise ValueError("invalid host")
+        return f"https://{self._site}.{host}.chargebee.com/api/v2"
 
     def _clean_params(self, params: dict | None) -> dict:
         if not params:
@@ -164,21 +173,23 @@ class ChargebeeClient:
         form_body: dict | None = None,
         headers: dict | None = None,
         side_effect: bool = False,
+        host: str | None = None,
         **_: Any,
     ) -> Any:
         """Generic call for spec-generated tools. Only reads are retried; changes are sent once."""
         if not path.startswith("/"):
             raise ValueError("path must start with /")
         params = self._clean_params(params)
+        base = self._base_for(host)
         if method.upper() == "GET" and not side_effect:
-            return await self._request("GET", path, params=params, headers=headers, detailed=True)
+            return await self._request("GET", path, params=params, headers=headers, detailed=True, base=base)
         return await self._send_once(
-            method.upper(), path, params or None, _flatten_form(form_body) if form_body else None, headers
+            method.upper(), path, params or None, _flatten_form(form_body) if form_body else None, headers, base=base
         )
 
-    async def _send_once(self, method, path, params, form_data, headers) -> Any:
+    async def _send_once(self, method, path, params, form_data, headers, base: str | None = None) -> Any:
         client = _get_http_client()
-        url = f"{self._base_url}{path}"
+        url = f"{base or self._base_url}{path}"
         try:
             resp = await client.request(
                 method, url, headers={**self._headers, **(headers or {})}, params=params, data=form_data,
@@ -208,9 +219,10 @@ class ChargebeeClient:
         form_data: dict | None = None,
         headers: dict | None = None,
         detailed: bool = False,
+        base: str | None = None,
     ) -> Any:
         client = _get_http_client()
-        url = f"{self._base_url}{path}"
+        url = f"{base or self._base_url}{path}"
 
         last_exc: Exception | None = None
         for attempt in range(_MAX_RETRIES + 1):

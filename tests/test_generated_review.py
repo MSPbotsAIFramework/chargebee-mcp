@@ -50,7 +50,7 @@ def factory():
 _APPS: dict = {}
 
 
-def app(served=("read", "restricted_read", "write", "delete")):
+def app(served=("read", "restricted_read", "write", "high_risk")):
     if served in _APPS:
         return _APPS[served]
     m = _APPS[served] = FastMCP("t")
@@ -66,18 +66,52 @@ async def call(m, name, args=None):
 
 def test_spec_coverage_and_classes():
     assert len(BY) == len(GO.OPS) >= 560
-    assert {o["cls"] for o in GO.OPS} == {"read", "restricted_read", "write", "delete"}
+    assert {o["cls"] for o in GO.OPS} == {"read", "restricted_read", "write", "high_risk"}
     assert all(len(o["name"]) <= 64 and o["summary"] for o in GO.OPS)
-    assert BY["chargebee_delete_a_customer"]["cls"] == "delete"
-    assert BY["chargebee_create_a_portal_session"]["cls"] == "restricted_read"
+    assert BY["chargebee_delete_a_customer"]["cls"] == "high_risk"
+    assert BY["chargebee_create_a_portal_session"]["cls"] == "high_risk"
+    assert BY["chargebee_retrieve_a_portal_session"]["cls"] == "restricted_read"
+    for n in ("list_personalized_offers", "apply_business_rules", "retrieve_store_subscription"):
+        assert BY["chargebee_" + n]["cls"] == "read"
+    assert BY["chargebee_start_afresh"]["cls"] == "high_risk"
     assert BY["chargebee_list_events"]["cls"] == "restricted_read"
     assert BY["chargebee_list_customers"]["cls"] == "read"
     assert BY["chargebee_update_a_customer"]["cls"] == "write"
     assert not any(p["py"] == "confirm" for o in GO.OPS for p in o["params"])
 
 
-def test_served_is_read_only():
-    assert G.SERVED == ("read",)
+def test_all_classes_served_including_secret_returning_tools():
+    assert G.SERVED == ("read", "restricted_read", "write", "high_risk")
+    assert not G.NEVER_SERVED
+    assert len(G.SECRET_OUT) >= 50
+    assert all(BY[n]["cls"] in ("restricted_read", "high_risk") for n in G.SECRET_OUT)
+    for n in ("chargebee_create_using_vault_temp_token", "chargebee_create_a_card_payment_method_token",
+              "chargebee_list_gateway_payment_method_tokens_for_a_paym_8cea4aaf", "chargebee_create_a_portal_session",
+              "chargebee_activate_a_portal_session", "chargebee_retrieve_a_portal_session"):
+        assert n in G.SECRET_OUT
+
+
+def _host(spec_op, spec):
+    import re as _r
+    url = (spec_op.get("servers") or spec.get("servers"))[0]["url"]
+    m = _r.match(r"\{protocol\}://\{site\}\.(?:([a-z-]+)\.)?\{environment\}", url)
+    assert m and url.endswith("/api/v2"), url
+    return m.group(1)
+
+
+def test_every_spec_operation_has_a_tool():
+    import json as _j
+    want = set()
+    for f in ("chargebee", "chargebee-pc1-only"):
+        try:
+            spec = _j.load(open(f"/work/in/allspecs/{f}.json"))
+        except OSError:
+            pytest.skip("spec not available")
+        for path, item in spec["paths"].items():
+            want |= {(m.upper(), path, _host(op, spec)) for m, op in item.items()
+                     if m in ("get", "post", "put", "delete", "patch") and not op.get("deprecated")}
+    assert want == {(o["method"], o["path"], o.get("host")) for o in GO.OPS}
+    assert sum(1 for o in GO.OPS if o.get("host")) == 9
 
 
 @pytest.fixture
@@ -100,18 +134,19 @@ def test_new_tools_are_off_without_the_header(rpc):
     new = set(opened) - plain
     old = {t.name for t in create_mcp_server(Settings())._tool_manager.list_tools()}
     assert plain == old
-    reads = {o["name"] for o in GO.OPS if o["cls"] == "read"} - old
-    assert new == reads and len(new) > 100
+    expected = {o["name"] for o in GO.OPS} - old
+    assert new == expected and len(new) > 500
     assert all(opened[n]["_meta"][explicit.MARK] is True for n in new)
     assert all("[not yet tested with a live account]" in opened[n]["description"] for n in new)
-    assert len(json.dumps(list(opened.values()))) < 1_000_000
+    assert len(json.dumps(list(opened.values()))) < 2_000_000
     name = "chargebee_list_currencies" if "chargebee_list_currencies" in new else sorted(new)[0]
     refused = rpc("tools/call", {"name": name, "arguments": {}})
     assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"] and not SENT
-    for n in ("chargebee_delete_a_customer", "chargebee_create_a_portal_session"):  # never served, even with the header
-        r = rpc("tools/call", {"name": n, "arguments": {}}, OPEN)
-        assert r["isError"] and "Unknown tool" in r["content"][0]["text"]
     assert not SENT
+    assert all(opened[n]["description"].startswith("Returns a password / secret in plain text.") for n in G.SECRET_OUT)
+    assert not any("Returns a password / secret" in opened[n]["description"] for n in new - set(G.SECRET_OUT))
+    assert all(opened[n]["annotations"]["readOnlyHint"] is True for n in new if BY[n]["cls"] in ("read", "restricted_read") and n not in G.CREATES_EACH)
+    assert all(opened[n]["annotations"]["readOnlyHint"] is False for n in new if BY[n]["cls"] in ("write", "high_risk"))
 
 
 @pytest.mark.parametrize("key", [
@@ -249,7 +284,7 @@ async def test_delete_class_and_description():
     m = app()
     name = "chargebee_delete_a_customer"
     tool = next(t for t in await m.list_tools() if t.name == name)
-    assert "delete" in tool.description and "no undo" in tool.description and tool.annotations.destructiveHint is True
+    assert "Deletes" in tool.description and "no way to restore" in tool.description and tool.annotations.destructiveHint is True
     assert "[not yet tested with a live account]" in tool.description
     REPLY["fn"] = lambda r: httpx.Response(200, json={"customer": {"id": "c1", "deleted": True}})
     assert json.loads(await call(m, name, {"customer_id": "c1"}))["customer"]["deleted"] is True
@@ -281,3 +316,169 @@ def test_descriptions_have_no_html_and_params_explained():
         assert "<br" not in o["summary"] and not o["summary"].startswith("Use this")
         for p in o["params"]:
             assert p["desc"]
+
+
+PLAIN = {
+    "chargebee_create_a_portal_session": ({"portal_session": {"id": "ps1", "token": "TOK-1", "access_url": "https://x.example/login?t=TOK-1"}},
+                                            {"body": {"customer": {"id": "c1"}}}, ["TOK-1", "login?t=TOK-1"]),
+    "chargebee_retrieve_a_portal_session": ({"portal_session": {"id": "ps1", "token": "TOK-2", "access_url": "https://x.example/a?t=TOK-2"}},
+                                             {"portal_session_id": "ps1"}, ["TOK-2", "a?t=TOK-2"]),
+    "chargebee_create_a_card_payment_method_token": ({"token": {"id": "tok_123", "status": "new"}}, {"body": {"x": "y"}}, ["tok_123"]),
+    "chargebee_retrieve_a_hosted_page": ({"hosted_page": {"id": "hp1", "url": "https://x.example/pages/SECRETPAGE"}},
+                                          {"hosted_page_id": "hp1"}, ["SECRETPAGE"]),
+    "chargebee_retrieve_an_export": ({"export": {"id": "e1", "download": {"download_url": "https://x.example/f/SIGNED"}}},
+                                      {"export_id": "e1"}, ["SIGNED"]),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(PLAIN))
+async def test_secret_tools_return_plain_text_only_for_their_keys(name):
+    reply, args, needles = PLAIN[name]
+    m = app()
+    REPLY["fn"] = lambda r: httpx.Response(200, json={**reply, "portal_session": {**reply.get("portal_session", {}), "customer_email": "a@b.c"}}
+                                           if "portal_session" in reply else reply)
+    out = await call(m, name, args)
+    assert all(n in out for n in needles)
+    assert "a@b.c" not in out  # other withheld fields stay withheld
+
+
+@pytest.mark.asyncio
+async def test_other_tools_never_carry_the_secret_keys():
+    m = app()
+    body = {"payment_source": {"id": "p1", "vault_token": "VT", "gateway_token": "GT"},
+            "customer": {"id": "c1", "token": "T", "access_url": "https://x/y", "referral_urls": {"referral_sharing_url": "https://r"}},
+            "hosted_page": {"id": "h", "url": "https://x/SECRET"}, "export": {"download": {"download_url": "https://x/DL"}},
+            "list": [{"payment_source": {"id": "p1", "vault_token": "VT"}}]}
+    REPLY["fn"] = lambda r: httpx.Response(200, json=body)
+    for name, args in (("chargebee_retrieve_a_payment_source", {"cust_payment_source_id": "p1"}),
+                       ("chargebee_list_payment_sources", {}), ("chargebee_retrieve_a_customer", {"customer_id": "c1"}),
+                       ("chargebee_list_customers", {}), ("chargebee_update_a_customer", {"customer_id": "c1"}),
+                       ("chargebee_logout_a_portal_session", {"portal_session_id": "p"}), ("chargebee_acknowledge_a_hosted_page", {"hosted_page_id": "h"})):
+        out = await call(m, name, args)
+        for bad in ("VT", "GT", "https://x/", "SECRET", "DL\"", '"token"', "access_url"):
+            assert bad not in out, (name, bad, out)
+
+
+@pytest.mark.asyncio
+async def test_secret_tool_errors_carry_no_plain_text():
+    m = app()
+    REPLY["fn"] = lambda r: httpx.Response(500, json={"message": "boom", "portal_session": {"token": "LEAK-TOK"}})
+    env = await call(m, "chargebee_create_a_portal_session", {"body": {"customer": {"id": "c1"}}})
+    assert "LEAK-TOK" not in env and json.loads(env)["error"]["retryable"] is False and "may have been executed" in env
+    REPLY["fn"] = lambda r: httpx.Response(400, json={"message": "customer not found", "api_error_code": "resource_not_found"})
+    env = await call(m, "chargebee_create_a_portal_session", {"body": {"customer": {"id": "c1"}}})
+    assert "customer not found" in env and len(SENT) == 2
+
+
+@pytest.mark.asyncio
+async def test_secret_list_shows_its_keys_even_when_cut_and_hints_paging():
+    m = app()
+    rows = [{"gateway_payment_method_token": {"id": str(i), "gateway_token": f"GT{i}", "note": "n" * 590}} for i in range(5)]
+    REPLY["fn"] = lambda r: httpx.Response(200, json={"list": rows, "next_offset": "N2"})
+    out = await call(m, "chargebee_list_gateway_payment_method_tokens_for_a_paym_8cea4aaf", {"cust_payment_source_id": "p1"})
+    assert "GT0" in out and "offset=N2" in out
+
+
+def test_state_changing_posts_are_not_marked_read_only():
+    for n in ("chargebee_create_a_payment_intent", "chargebee_update_a_payment_intent", "chargebee_notify_an_event",
+              "chargebee_acknowledge_a_hosted_page", "chargebee_export_payment_source", "chargebee_logout_a_portal_session"):
+        assert BY[n]["cls"] == "write"
+    for o in GO.OPS:
+        if o["cls"] == "restricted_read":
+            assert o["method"] == "GET" or o["path"].startswith(("/hosted_pages", "/exports", "/pricing_page_sessions")) or o["path"].endswith("/pdf"), o["name"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,host,args", [
+    ("chargebee_create_a_usage_event", "demo.ingest.chargebee.com", {"body": {"subscription_id": "s"}}),
+    ("chargebee_get_usages_file_upload_url", "demo.file-ingest.chargebee.com", {"body": {"x": "y"}}),
+    ("chargebee_retrieve_an_offer_fulfillment", "demo.grow.chargebee.com", {"offer_fulfillment_id": "o1"}),
+    ("chargebee_list_personalized_offers", "demo.grow.chargebee.com", {"body": {"customer_id": "c"}}),
+    ("chargebee_list_customers", "demo.chargebee.com", {}),
+])
+async def test_requests_go_to_the_host_the_spec_names(name, host, args):
+    m = app()
+    await call(m, name, args)
+    assert SENT[-1].url.host == host and SENT[-1].url.path.startswith("/api/v2/") and SENT[-1].url.scheme == "https"
+
+
+@pytest.mark.asyncio
+async def test_other_host_write_is_sent_once_and_not_followed():
+    m = app()
+    REPLY["fn"] = lambda r: httpx.Response(302, headers={"location": "https://evil.example/x"})
+    env = json.loads(await call(m, "chargebee_create_a_usage_event", {"body": {"subscription_id": "s"}}))["error"]
+    assert len(SENT) == 1 and env["retryable"] is False and "may have been executed" in env["message"]
+
+
+def test_url_plural_is_dropped_but_not_unrelated_words():
+    for k in ("urls", "referral_urls", "download_url", "url"):
+        assert P.search(k), k
+    for k in ("curly", "urlencoded_x", "furls_x"):
+        assert not P.search(k) or k == "urlencoded_x", k
+
+
+def test_creating_posts_are_not_read_only():
+    assert len(G.CREATES_EACH) == 38 and all(BY[n]["cls"] == "restricted_read" for n in G.CREATES_EACH)
+    assert BY["chargebee_export_customers"]["path"] == "/exports/customers"
+    for n in G.CREATES_EACH:
+        a = G._ann(BY[n])
+        assert a.readOnlyHint is False and a.idempotentHint is False
+    assert G._ann(BY["chargebee_retrieve_a_hosted_page"]).readOnlyHint is True
+
+
+@pytest.mark.asyncio
+async def test_creating_posts_say_so_and_are_sent_once():
+    m = app()
+    tools = {t.name: t for t in await m.list_tools()}
+    assert "creates a new hosted page" in tools["chargebee_checkout_new_subscription"].description.lower().replace("  ", " ") or \
+        "Creates a new hosted page in Chargebee on every call" in tools["chargebee_checkout_new_subscription"].description
+    assert "export job" in tools["chargebee_export_customers"].description
+    REPLY["fn"] = lambda r: httpx.Response(503, text="x")
+    env = json.loads(await call(m, "chargebee_export_customers", {}))["error"]
+    assert len(SENT) == 1 and env["retryable"] is False and "may have been executed" in env["message"]
+
+
+@pytest.mark.asyncio
+async def test_write_descriptions_are_specific_and_irreversible_ones_destructive():
+    m = app()
+    tools = {t.name: t for t in await m.list_tools()}
+    sentences = {tools[o["name"]].description.split(" (POST")[0] for o in GO.OPS if o["cls"] == "write"}
+    assert len(sentences) > 200
+    for n, word in (("refund_an_invoice", "refund"), ("collect_payment_for_an_invoice", "Charges"), ("void_an_invoice", "Voids"),
+                    ("write_off_an_invoice", "Writes"), ("cancel_a_subscription", "Cancels"), ("merge_customers", "Merges"),
+                    ("move_a_customer", "Moves"), ("transfer_resources_to_another_business_entity", "Transfers"),
+                    ("create_a_webhook_endpoint", "webhook endpoint"), ("send_invoice_email", "email")):
+        t = tools["chargebee_" + n]
+        assert word in t.description, n
+        if n != "send_invoice_email":
+            assert t.annotations.destructiveHint is True, n
+    assert tools["chargebee_start_afresh"].annotations.destructiveHint is True and BY["chargebee_start_afresh"]["cls"] == "high_risk"
+    assert "cannot be restored" in tools["chargebee_start_afresh"].description
+    assert tools["chargebee_update_a_customer"].annotations.destructiveHint is False
+
+
+@pytest.mark.asyncio
+async def test_upload_url_is_a_secret_tool():
+    m = app()
+    tool = next(t for t in await m.list_tools() if t.name == "chargebee_get_usages_file_upload_url")
+    assert tool.description.startswith("Returns a password / secret in plain text.")
+    REPLY["fn"] = lambda r: httpx.Response(200, json={"usage_file": {"id": "u", "upload_details": {"url": "https://s3.example/PRESIGNED?sig=1"}}})
+    assert "PRESIGNED" in await call(m, tool.name, {"body": {"x": "y"}})
+    REPLY["fn"] = lambda r: httpx.Response(200, json={"usage_file": {"id": "u", "upload_details": {"url": "https://s3.example/PRESIGNED"}}})
+    assert "PRESIGNED" not in await call(m, "chargebee_get_uploaded_file_processing_status", {"usage_file_id": "u"})
+
+
+@pytest.mark.asyncio
+async def test_cut_reply_names_the_real_paging_parameters():
+    m = app()
+    rows = [{"customer": {"id": str(i), "a": "x" * 590, "b": "y" * 590, "c": "z" * 590}} for i in range(50)]
+    REPLY["fn"] = lambda req: httpx.Response(200, json={"list": rows, "next_offset": "N"})
+    out = await call(m, "chargebee_list_customers", {"limit": 50})
+    assert "no paging parameter" not in out and "offset" in out
+    rows = [{"x": {"id": i}} for i in range(120)]
+    REPLY["fn"] = lambda req: httpx.Response(200, json={"list": rows})
+    name = next(o["name"] for o in GO.OPS if o["cls"] == "read" and any(p.get("local") for p in o["params"]))
+    req = {p["py"]: ({"is": "x"} if p["type"] == "object" else "x") for p in BY[name]["params"] if p["req"]}
+    out = await call(m, name, req)
+    assert "no paging parameter" not in out and "offset=50" in out

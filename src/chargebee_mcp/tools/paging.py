@@ -30,6 +30,7 @@ async def guard(op: dict, kw: dict, client: Any) -> str | None:
 
 def shape(op: dict, kw: dict, data: Any) -> str | None:
     """Vendor paging hook for generated.register(shape=...): None keeps the default rendering."""
+    allow = generated.SECRET_OUT.get(op["name"], frozenset())
     local = {p["py"] for p in op["params"] if p.get("local")}
     names = {p["py"] for p in op["params"]}
     hints = []
@@ -40,7 +41,7 @@ def shape(op: dict, kw: dict, data: Any) -> str | None:
         n = min(max(int(kw.get("limit") or MAX_LIMIT), 1), MAX_LIMIT, max(len(rows) - skip, 0))
         while True:
             view = {**data, "list": rows[skip:skip + n]}
-            text = generated.render(view)
+            text = generated.render(view, names, allow=allow)
             if not _has_marker(json.loads(text)) or n <= 1:
                 break
             n = max(n // 2, 1)
@@ -48,7 +49,7 @@ def shape(op: dict, kw: dict, data: Any) -> str | None:
             hints.append(f"{len(rows) - skip - n} more items remain: call again with offset={skip + n} (same other arguments).")
         data = view
     next_offset = data.get("next_offset") if isinstance(data, dict) else None
-    text = generated.render(data)
+    text = generated.render(data, names, allow=allow)
     parsed = json.loads(text)
     cut = _has_marker(parsed)
     if next_offset and not cut and "offset" in names:
