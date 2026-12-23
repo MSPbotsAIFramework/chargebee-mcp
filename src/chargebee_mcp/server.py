@@ -88,7 +88,11 @@ class GatewayTokenMiddleware:
             _gateway_creds_var.reset(ctx_token)
 
 
-def create_mcp_server(settings: Settings, *, enable_summaries=False, business_host=None) -> FastMCP:
+def _existing_names(mcp: FastMCP) -> set[str]:
+    return {t.name for t in mcp._tool_manager.list_tools()}
+
+
+def create_mcp_server(settings: Settings, *, enable_summaries=False, business_host=None, check_grant=None) -> FastMCP:
     """Build the FastMCP server instance and register all tools."""
     # DNS-rebinding protection is disabled because the container runs behind
     # mcp-gateway on an internal Docker network and is never publicly exposed.
@@ -153,6 +157,13 @@ def create_mcp_server(settings: Settings, *, enable_summaries=False, business_ho
     reports.register(mcp, client_factory)
     payments.register(mcp, client_factory)
     details.register(mcp, client_factory)
+
+    from .tools import generated, paging
+
+    generated.register(
+        mcp, client_factory, check_grant=check_grant, guard=paging.guard, shape=paging.shape,
+        existing=_existing_names(mcp),
+    )
 
     if enable_summaries:
         from .generated_business import register as register_summaries

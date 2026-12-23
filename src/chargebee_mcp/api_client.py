@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 from typing import Any
 
 import httpx
@@ -49,6 +50,10 @@ def _classify(status_code: int) -> tuple[str, bool]:
     return "invalid_argument", False
 
 
+_NOT_EXECUTED = "Not executed: Chargebee is rate limiting this account. Wait a little and send it again."
+_UNCLEAR = "The change may have been executed. Check the current state before sending it again."
+
+
 class ChargebeeError(Exception):
     def __init__(self, status_code: int, message: str):
         self.status_code = status_code
@@ -58,6 +63,24 @@ class ChargebeeError(Exception):
     def to_envelope(self) -> str:
         code, retryable = _classify(self.status_code)
         return error_envelope(code, self.message, retryable)
+
+
+class ChargebeeWriteError(ChargebeeError):
+    """A change whose outcome the caller must be told exactly (429: not executed; anything unclear: may have executed).
+
+    `_code` makes the generated-tool layer return to_envelope() as is."""
+
+    def __init__(self, status_code: int, message: str, code: str, retryable: bool):
+        super().__init__(status_code, message)
+        self._code = code
+        self.retryable = retryable
+        self.refused = retryable
+
+    def to_envelope(self) -> str:
+        err = {"code": self._code, "message": self.message[:400], "retryable": self.retryable}
+        if self.status_code:
+            err["http_status"] = self.status_code
+        return json.dumps({"error": err}, ensure_ascii=False)
 
 
 def _flatten_form(data: dict[str, Any]) -> dict[str, str]:
@@ -130,7 +153,52 @@ class ChargebeeClient:
         return await self._request("GET", path, params=self._clean_params(params))
 
     async def post(self, path: str, body: dict | None = None) -> Any:
-        return await self._request("POST", path, form_data=_flatten_form(body or {}))
+        """A change: sent once, redirects not followed, unclear outcomes reported as such."""
+        return await self._send_once("POST", path, None, _flatten_form(body or {}), None)
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        params: dict | None = None,
+        form_body: dict | None = None,
+        headers: dict | None = None,
+        side_effect: bool = False,
+        **_: Any,
+    ) -> Any:
+        """Generic call for spec-generated tools. Only reads are retried; changes are sent once."""
+        if not path.startswith("/"):
+            raise ValueError("path must start with /")
+        params = self._clean_params(params)
+        if method.upper() == "GET" and not side_effect:
+            return await self._request("GET", path, params=params, headers=headers, detailed=True)
+        return await self._send_once(
+            method.upper(), path, params or None, _flatten_form(form_body) if form_body else None, headers
+        )
+
+    async def _send_once(self, method, path, params, form_data, headers) -> Any:
+        client = _get_http_client()
+        url = f"{self._base_url}{path}"
+        try:
+            resp = await client.request(
+                method, url, headers={**self._headers, **(headers or {})}, params=params, data=form_data,
+                follow_redirects=False,
+            )
+        except httpx.RequestError as e:
+            raise ChargebeeWriteError(0, _UNCLEAR, "upstream_error", False) from e
+        if 300 <= resp.status_code < 400:
+            raise ChargebeeWriteError(resp.status_code, "Chargebee answered with a redirect (not followed). " + _UNCLEAR,
+                                      "upstream_error", False)
+        if resp.status_code == 429:
+            raise ChargebeeWriteError(429, _NOT_EXECUTED, "rate_limited", True)
+        if resp.status_code >= 500:
+            raise ChargebeeWriteError(resp.status_code, f"Chargebee answered {resp.status_code}. " + _UNCLEAR,
+                                      "upstream_error", False)
+        self._raise_for_status(resp, True)
+        if resp.status_code != 204 and not resp.content.strip():
+            raise ChargebeeWriteError(resp.status_code, "Chargebee answered without any content. " + _UNCLEAR,
+                                      "upstream_error", False)
+        return self._parse_body(resp)
 
     async def _request(
         self,
@@ -138,6 +206,8 @@ class ChargebeeClient:
         path: str,
         params: dict | None = None,
         form_data: dict | None = None,
+        headers: dict | None = None,
+        detailed: bool = False,
     ) -> Any:
         client = _get_http_client()
         url = f"{self._base_url}{path}"
@@ -146,7 +216,7 @@ class ChargebeeClient:
         for attempt in range(_MAX_RETRIES + 1):
             try:
                 resp = await client.request(
-                    method, url, headers=self._headers, params=params, data=form_data
+                    method, url, headers={**self._headers, **(headers or {})}, params=params, data=form_data
                 )
             except httpx.RequestError as e:
                 last_exc = e
@@ -160,7 +230,7 @@ class ChargebeeClient:
                 await asyncio.sleep(delay)
                 continue
 
-            self._raise_for_status(resp)
+            self._raise_for_status(resp, detailed)
             return self._parse_body(resp)
 
         # Unreachable in practice (loop always returns or raises above), but
@@ -186,12 +256,15 @@ class ChargebeeClient:
         except ValueError:
             return {"raw_response": resp.text}
 
-    def _raise_for_status(self, resp: httpx.Response) -> None:
+    def _raise_for_status(self, resp: httpx.Response, detailed: bool = False) -> None:
         if resp.status_code >= 400:
             try:
                 detail = resp.json()
                 if isinstance(detail, dict):
                     msg = detail.get("message") or str(detail)
+                    extra = [] if not detailed else [f"{k}: {detail[k]}" for k in ("api_error_code", "param") if detail.get(k)]
+                    if extra:
+                        msg += " (" + ", ".join(extra) + ")"
                 else:
                     msg = str(detail)
             except Exception:
