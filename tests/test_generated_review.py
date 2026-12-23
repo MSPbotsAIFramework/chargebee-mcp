@@ -470,6 +470,17 @@ async def test_upload_url_is_a_secret_tool():
 
 
 @pytest.mark.asyncio
+async def test_secret_tool_keeps_long_url_whole_but_other_tools_cut_strings():
+    m = app()
+    url = "https://s3.example/" + "A" * 2500
+    REPLY["fn"] = lambda r: httpx.Response(200, json={"usage_file": {"id": "u", "upload_details": {"url": url}}})
+    assert json.loads(await call(m, "chargebee_get_usages_file_upload_url", {"body": {"x": "y"}}))["usage_file"]["upload_details"]["url"] == url
+    REPLY["fn"] = lambda r: httpx.Response(200, json={"customer": {"id": "c", "company": "B" * 2500}})
+    note = json.loads(await call(m, "chargebee_retrieve_a_customer", {"customer_id": "c"}))["customer"]["company"]
+    assert len(note) == 601 and note.endswith("…")
+
+
+@pytest.mark.asyncio
 async def test_cut_reply_names_the_real_paging_parameters():
     m = app()
     rows = [{"customer": {"id": str(i), "a": "x" * 590, "b": "y" * 590, "c": "z" * 590}} for i in range(50)]
